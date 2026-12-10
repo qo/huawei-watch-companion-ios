@@ -21,43 +21,38 @@ final class FitnessSleepTests: XCTestCase {
         return WireTLV().with(0x81, nested: outer).serialize()
     }
 
-    func testStageCodesMatchHuaweiSleepSessionProvider() {
-        // HuaweiSleepSessionProvider.kt 67-76: 1 light, 2 REM, 3 deep, 4 awake, 5 nap (light, flagged). Others unknown.
-        XCTAssertEqual(FitnessParser.legacySleepStage(code: 1)?.stage, .light)
-        XCTAssertEqual(FitnessParser.legacySleepStage(code: 2)?.stage, .rem)
-        XCTAssertEqual(FitnessParser.legacySleepStage(code: 3)?.stage, .deep)
-        XCTAssertEqual(FitnessParser.legacySleepStage(code: 4)?.stage, .awake)
-        XCTAssertEqual(FitnessParser.legacySleepStage(code: 5)?.stage, .light)
-        XCTAssertEqual(FitnessParser.legacySleepStage(code: 5)?.isNap, true)
-        XCTAssertNil(FitnessParser.legacySleepStage(code: 0))
-        XCTAssertNil(FitnessParser.legacySleepStage(code: 6))
+    func testStageCodesMatchHuaweiSampleProviderNormalizeType() {
+        // HuaweiSampleProvider.normalizeType: raw kind 0x06 light, 0x07 deep; everything else is not sleep.
+        XCTAssertEqual(FitnessParser.legacySleepStage(code: 0x06)?.stage, .light)
+        XCTAssertEqual(FitnessParser.legacySleepStage(code: 0x07)?.stage, .deep)
+        for code in [0, 1, 2, 3, 4, 5, 8, 0xFF] {
+            XCTAssertNil(FitnessParser.legacySleepStage(code: code), "code \(code) must not become sleep")
+        }
     }
 
     func testSleepSegmentsDecodeAndDropInvalidValues() throws {
         let body = sleepBody([
-            (type: 3, epoch: UInt32(t), minutes: 60),              // deep, [t, t+3600)
-            (type: 1, epoch: UInt32(t + 3600), minutes: 546),      // 546*60 = 32760 fits in signed 16 bits: light
-            (type: 2, epoch: UInt32(t + 40_000), minutes: 547),    // 547*60 = 32820 wraps to -32716: dropped
-            (type: 9, epoch: UInt32(t + 100), minutes: 10),        // unknown stage code: dropped
-            (type: 5, epoch: UInt32(t + 100_000), minutes: 30),    // nap, mapped to light with isNap
-            (type: 3, epoch: 0, minutes: 10),                      // non-positive timestamp: dropped
+            (type: 7, epoch: UInt32(t), minutes: 60),              // deep, [t, t+3600)
+            (type: 6, epoch: UInt32(t + 3600), minutes: 546),      // light
+            (type: 6, epoch: UInt32(t + 40_000), minutes: 547),    // light: long segments are kept (no Java short wrap)
+            (type: 9, epoch: UInt32(t + 100), minutes: 10),        // unknown code: dropped
+            (type: 3, epoch: UInt32(t + 100_000), minutes: 30),    // not a sleep code: dropped
+            (type: 7, epoch: 0, minutes: 10),                      // non-positive timestamp: dropped
+            (type: 6, epoch: UInt32(t + 200_000), minutes: 0),     // zero duration: dropped
         ])
         let page = try FitnessParser.sleepData(body: body)
-        XCTAssertEqual(page.number, 6)
+        XCTAssertEqual(page.number, 7)
         XCTAssertEqual(page.segments, [
             LegacySleepSegment(stage: .deep, start: date(t), end: date(t + 3600), isNap: false),
             LegacySleepSegment(stage: .light, start: date(t + 3600), end: date(t + 3600 + 32760), isNap: false),
-            LegacySleepSegment(stage: .light, start: date(t + 100_000), end: date(t + 101_800), isNap: true),
+            LegacySleepSegment(stage: .light, start: date(t + 40_000), end: date(t + 40_000 + 32820), isNap: false),
         ])
-        XCTAssertEqual(page.warnings.count, 3, "wrapped duration, unknown code and zero epoch each produce one warning")
+        XCTAssertEqual(page.warnings.count, 4)
     }
 
-    func testDurationWrapBoundaryIsExactlySignedShort() throws {
-        // 546 min = 32760 (last positive). 547 min = 32820 -> (short) -> -32716. The first is kept, the second dropped.
-        let kept = try FitnessParser.sleepData(body: sleepBody([(type: 3, epoch: UInt32(t), minutes: 546)]))
-        XCTAssertEqual(kept.segments.first?.end, date(t + 32760))
-        let dropped = try FitnessParser.sleepData(body: sleepBody([(type: 3, epoch: UInt32(t), minutes: 547)]))
-        XCTAssertEqual(dropped.segments, [])
+    func testLongSegmentsConvertExactly() throws {
+        let page = try FitnessParser.sleepData(body: sleepBody([(type: 7, epoch: UInt32(t), minutes: 0xFFFF)]))
+        XCTAssertEqual(page.segments.first?.end, date(t + 0xFFFF * 60))
     }
 
     func testSegmentsGroupIntoSessionsByGap() {

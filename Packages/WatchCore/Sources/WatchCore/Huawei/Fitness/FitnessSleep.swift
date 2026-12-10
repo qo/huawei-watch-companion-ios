@@ -44,15 +44,16 @@ public struct LegacySleepPage: Equatable, Sendable {
 }
 
 extension FitnessParser {
-    /// Legacy sleep stage code to canonical stage (HuaweiSleepSessionProvider.sleepStageToActivityKind).
-    /// 1 light, 2 REM, 3 deep, 4 awake, 5 nap (mapped to light, flagged as a nap). Anything else is unknown: nil.
+    /// Legacy sleep (0x07/0x0D) type byte to canonical stage. Gadgetbridge stores this byte as the sample's raw kind
+    /// (HuaweiSupportProvider.addSleepActivities) and HuaweiSampleProvider.normalizeType maps only 0x06 = light sleep
+    /// and 0x07 = deep sleep; every other value is "unknown", i.e. NOT sleep. (The 1...5 table in
+    /// HuaweiSleepSessionProvider belongs to the TruSleep sequence file, a different source.)
+    /// Verified on a real GT 7 (fw 6.1.0.125): while the wearer was awake the stream held types 3 and 0, which must not
+    /// become sleep (fixture gt7-6.1.0.125-fitness-awake.json).
     static func legacySleepStage(code: Int) -> (stage: SleepStage, isNap: Bool)? {
         switch code {
-        case 1: return (.light, false)
-        case 2: return (.rem, false)
-        case 3: return (.deep, false)
-        case 4: return (.awake, false)
-        case 5: return (.light, true)
+        case 0x06: return (.light, false)
+        case 0x07: return (.deep, false)
         default: return nil
         }
     }
@@ -63,8 +64,8 @@ extension FitnessParser {
     ///   0x81 { 0x02: short number, 0x83 x N { 0x04: byte type, 0x05: 6 bytes } }
     /// Bytes 0-3 of 0x05 are the big-endian epoch seconds (a Java int: read as signed 32-bit, line 80-84 of
     /// GetSleepDataRequest). Bytes 4-5 are the duration in minutes, unsigned (lines 86-88). Gadgetbridge then
-    /// computes `duration = (short)(minutes * 60)` (line 89), so durations of 547 minutes and above wrap negative.
-    /// That wrap is mirrored, and the resulting negative span is dropped with a warning.
+    /// computes `duration = (short)(minutes * 60)` (line 89), so its durations of 547 minutes and above wrap negative
+    /// and are lost. That Java overflow is NOT mirrored: the watch's unsigned minutes are converted exactly.
     public static func sleepData(body: [UInt8]) throws -> LegacySleepPage {
         let c = try container(body)
         let number = signedBE(try requireWidth(c, 0x02, 2))
@@ -80,12 +81,8 @@ extension FitnessParser {
             }
             let epoch = Int(Int32(bitPattern: UInt32(ts[0]) << 24 | UInt32(ts[1]) << 16 | UInt32(ts[2]) << 8 | UInt32(ts[3])))
             let minutes = Int(ts[4]) << 8 | Int(ts[5])
-            // (short)(durationInt * 60): truncate to a signed 16-bit value, as Java does.
-            let durationSeconds = Int(Int16(truncatingIfNeeded: minutes * 60))
-            let end = epoch + durationSeconds
-
-            // Java's type is a signed byte, but every valid code is 1...5, so a plain Int8 read is enough.
-            let code = Int(Int8(bitPattern: typeBytes[0]))
+            let end = epoch + minutes * 60
+            let code = Int(typeBytes[0])
             guard epoch > 0 else {
                 warnings.append("sleep sub-container \(index): non-positive timestamp, skipped")
                 continue
@@ -95,7 +92,7 @@ extension FitnessParser {
                 continue
             }
             guard end > epoch else {
-                warnings.append("sleep sub-container \(index): zero or wrapped negative duration, skipped")
+                warnings.append("sleep sub-container \(index): zero duration, skipped")
                 continue
             }
             segments.append(LegacySleepSegment(
