@@ -22,6 +22,8 @@ DerivedData/
 HuaSideload.xcodeproj/
 HuaSideload/Info.plist
 node_modules/
+# Python venv for tools/pc and tools/windows (pymobiledevice3, bleak)
+.venv/
 *.xcuserstate
 xcuserdata/
 .DS_Store

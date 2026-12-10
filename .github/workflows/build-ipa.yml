@@ -1,7 +1,7 @@
-# Builds an UNSIGNED HuaSideload.ipa on a GitHub macOS runner. Sign it on Windows with Sideloadly.
-# No secrets, certificates or Apple ID are used or needed here.
+# Builds the UNSIGNED HuaSideload.ipa with the same scripts as ci.yml (reproducible packaging).
+# No secrets, certificates or Apple ID are used: sign on Windows with Sideloadly or AltStore (docs/INSTALL.md).
 #
-# Run it by hand (Actions → Build unsigned IPA) for an IPA with your own bundle ID, or push a version tag to publish
+# Run it by hand (Actions > Build unsigned IPA) for an IPA with your own bundle ID, or push a version tag to publish
 # a release: bump CFBundleShortVersionString in project.yml, then
 #   git tag -a v1.2 -F whats-new.md && git push origin v1.2
 # The annotated tag's message becomes the release notes (a plain tag gets GitHub's generated notes).
@@ -18,66 +18,74 @@ on:
     tags: ["v*"]
 
 permissions:
-  # write: a tag push creates the GitHub release
-  contents: write
+  contents: read
+
+concurrency:
+  group: build-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  XCODE_VERSION: "26.6"
 
 jobs:
   build:
-    # Intel image: the arm64 pool behind macos-latest repeatedly had no runner available (builds #7, #8)
-    runs-on: macos-15-intel
+    name: Build unsigned IPA
+    # macos-26 is the arm64 image; macos-26-intel is the fallback if its pool has no runners (see ci.yml)
+    runs-on: macos-26
+    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Select latest stable Xcode
-        uses: maxim-lobanov/setup-xcode@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          xcode-version: latest-stable
-
-      - name: Show toolchain
-        run: |
-          xcodebuild -version
-          xcodebuild -showsdks | grep -i iphoneos
-
-      - name: Install XcodeGen
-        run: brew install xcodegen
-
-      - name: Run parsing tests
-        run: |
-          set -o pipefail
-          swift test 2>&1 | tee test.log
-
-      - name: Generate Xcode project
+          persist-credentials: false
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+      - name: Toolchain
+        run: xcodebuild -version
+      - name: Install XcodeGen (pinned)
+        uses: ./.github/actions/install-xcodegen
+      - name: Pin the build timestamp to the last commit
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
+      - name: Build (unsigned, Release, iphoneos)
         env:
-          HUASIDELOAD_BUNDLE_ID: ${{ inputs.bundle_id || 'com.example.huasideload' }}
-          HUASIDELOAD_TEAM_ID: ""
-        run: ./generate.sh
+          BUNDLE_ID_INPUT: ${{ inputs.bundle_id }}
+        run: tools/ci/build-unsigned.sh "${BUNDLE_ID_INPUT:-com.example.huasideload}"
+      - name: Package reproducible IPA
+        run: tools/ci/package-ipa.sh build/Release-iphoneos/HuaSideload.app build/ipa HuaSideload-unsigned HuaSideload
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: HuaSideload-unsigned-ipa
+          path: build/ipa/
+          if-no-files-found: error
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-log
+          path: build/xcodebuild.log
+          if-no-files-found: warn
 
-      - name: Build (no code signing)
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project HuaSideload.xcodeproj \
-            -target HuaSideload \
-            -configuration Release \
-            -sdk iphoneos \
-            SYMROOT="$PWD/build" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            build 2>&1 | tee build.log
-
-      - name: Package IPA
-        run: |
-          APP="build/Release-iphoneos/HuaSideload.app"
-          test -d "$APP"
-          mkdir -p Payload
-          cp -R "$APP" Payload/
-          zip -qry HuaSideload-unsigned.ipa Payload
-          shasum -a 256 HuaSideload-unsigned.ipa | tee HuaSideload-unsigned.ipa.sha256
-          /usr/libexec/PlistBuddy -c Print "$APP/Info.plist" | tee info-plist.txt
-
-      - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/v')
+  release:
+    name: Publish release
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      # write: a tag push creates the GitHub release
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: HuaSideload-unsigned-ipa
+          path: ipa
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -85,36 +93,23 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
-          BUILT=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/Release-iphoneos/HuaSideload.app/Info.plist)
+          BUILT="$(cat ipa/version.txt)"
           if [ "$BUILT" != "$VERSION" ]; then
             echo "::error::Tag $TAG, but the app's version is $BUILT. Bump CFBundleShortVersionString in project.yml and tag again."
             exit 1
           fi
-          cp HuaSideload-unsigned.ipa "HuaSideload-$VERSION.ipa"
+          cp ipa/HuaSideload-unsigned.ipa "HuaSideload-$VERSION.ipa"
+          cp ipa/HuaSideload-unsigned.ipa.sha256 "HuaSideload-$VERSION.ipa.sha256"
           git fetch --force origin "refs/tags/$TAG:refs/tags/$TAG"
           {
-            echo "Prebuilt, unsigned **HuaSideload.ipa**. Requires iOS 17. Install it with Sideloadly or AltStore using your own Apple ID (see the [README]($REPO_URL#3-install-the-iphone-app-and-pair-the-watch))."
+            echo "Prebuilt, unsigned **HuaSideload.ipa**. Requires iOS 17. Install it with Sideloadly or AltStore using your own Apple ID (see [docs/INSTALL.md]($REPO_URL/blob/$TAG/docs/INSTALL.md))."
+            echo
+            echo "SHA-256 of the IPA: $(cut -d' ' -f1 ipa/HuaSideload-unsigned.ipa.sha256)"
             echo
             if [ "$(git cat-file -t "$TAG")" = tag ]; then git tag -l --format='%(contents)' "$TAG"; fi
           } > notes.md
           generated=""
           if [ "$(git cat-file -t "$TAG")" != tag ]; then generated="--generate-notes"; fi
           # shellcheck disable=SC2086
-          gh release create "$TAG" "HuaSideload-$VERSION.ipa" --verify-tag \
+          gh release create "$TAG" "HuaSideload-$VERSION.ipa" "HuaSideload-$VERSION.ipa.sha256" --verify-tag \
             --title "HuaSideload $VERSION (prebuilt IPA)" --notes-file notes.md $generated
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: HuaSideload-unsigned-ipa
-          path: |
-            HuaSideload-unsigned.ipa
-            HuaSideload-unsigned.ipa.sha256
-            info-plist.txt
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: build-log
-          path: |
-            build.log
-            test.log
