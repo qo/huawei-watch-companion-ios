@@ -2,6 +2,7 @@ import AVFoundation
 import CoreBluetooth
 import Foundation
 import UIKit
+import WatchCore
 
 struct FoundDevice: Identifiable {
     let id: UUID
@@ -127,6 +128,9 @@ final class WatchLink: NSObject, ObservableObject {
     let features: [WatchFeature]
     let speaker = WatchSpeaker()
     private var bridges: [String: WatchAppBridge] = [:]
+    // Health sync (SQLite, Apple Health, exports) and the optional local-network export
+    let companion = CompanionSync()
+    private(set) lazy var lanSync = LocalNetworkSync(companion: companion)
 
     // Reconnect and pair again automatically when the connection drops
     private var wantsConnection = false
@@ -144,6 +148,7 @@ final class WatchLink: NSObject, ObservableObject {
         features = WatchFeatures.load()
         super.init()
         speaker.log = { [weak self] kind, text in self?.append(kind, text) }
+        companion.attach(log: { [weak self] kind, text in self?.append(kind, text) })
         session = HuaweiSession(
             writeFrame: { [weak self] frame in self?.write(frame) },
             maxWriteLength: { [weak self] in self?.maxWriteLength ?? 182 },
@@ -464,6 +469,8 @@ final class WatchLink: NSObject, ObservableObject {
                 }
             }
             self.features.forEach { $0.watchPaired() }
+            // Health sync once the info below is read (or failed): throttled to one per 15 minutes
+            defer { self.companion.watchConnected(session, inBackground: self.inBackground) }
             try await self.refreshInfo(session)
             if !session.isLitePairing { Task { await self.offerNotificationIcon(session) } }
         }
@@ -1294,6 +1301,14 @@ final class WatchLink: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - Health sync
+
+    /// One health sync now (manual or background refresh); false when not paired or a stream failed
+    func syncHealth(reason: String) async -> Bool {
+        guard isPaired else { return false }
+        return await companion.sync(session, reason: reason)
+    }
+
     // MARK: - Live heart rate
 
     func setHeartStreaming(_ on: Bool) {
@@ -1387,6 +1402,7 @@ final class WatchLink: NSObject, ObservableObject {
     // A value is masked both as text and as it appears in raw packets (hex of its ASCII)
     private func addSecret(_ value: String) {
         guard value.count >= 6 else { return }
+        _ = Redactor.registerSecret(value)
         let hexCompact = Array(value.utf8).map { String(format: "%02X", $0) }.joined()
         let hexSpaced = Array(value.utf8).map { String(format: "%02X", $0) }.joined(separator: " ")
         for form in [value, hexCompact, hexSpaced] where !secrets.contains(form) {
@@ -1408,6 +1424,15 @@ final class WatchLink: NSObject, ObservableObject {
         return display(entry.text)
     }
 
+    // Secrets, MAC addresses, long hex (keys, tokens) and long digit runs (serials, IMEI) are never printed
+    private func consoleSafe(_ text: String) -> String {
+        var result = text
+        for secret in secrets { result = result.replacingOccurrences(of: secret, with: "••••") }
+        let range = NSRange(result.startIndex..., in: result)
+        result = Self.macPattern.stringByReplacingMatches(in: result, range: range, withTemplate: "••:••:••:••:••:••")
+        return Redactor.redact(result)
+    }
+
     func display(_ text: String) -> String {
         guard !revealIdentity else { return text }
         var result = text
@@ -1421,7 +1446,8 @@ final class WatchLink: NSObject, ObservableObject {
     // The log is always English, whatever the app's language: logs pasted into issues read the same for everyone
     private func append(_ kind: LogKind, _ text: @autoclosure () -> String, dump: Bool = false) {
         let text = AppLanguage.inEnglish(text)
-        print("[HuaSideload] \(text)")
+        // The console (Xcode, device logs) always gets the redacted form, whatever "show identity" is set to
+        print("[HuaSideload] \(consoleSafe(text))")
         log.append(LogEntry(kind: kind, text: text, isDump: dump))
         if log.count > 1000 { log.removeFirst(log.count - 1000) }
     }

@@ -8,6 +8,10 @@ settings:
     DEVELOPMENT_TEAM: ${HUASIDELOAD_TEAM_ID}
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
+# Health core (parsers, sync engine, SQLite store, exporters): local package only, no third-party dependencies
+packages:
+  WatchCore:
+    path: Packages/WatchCore
 targets:
   HuaSideload:
     type: application
@@ -25,15 +29,32 @@ targets:
         optional: true
         buildPhase: resources
         includes: ["*.hwt"]
+    dependencies:
+      - package: WatchCore
+        product: WatchCore
+      - package: WatchCore
+        product: WatchStore
+    # Write access to Apple Health (the app never reads from it). Applied by whoever signs the IPA.
+    entitlements:
+      path: HuaSideload/HuaSideload.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
     info:
       path: HuaSideload/Info.plist
       properties:
         CFBundleDisplayName: HuaSideload
-        CFBundleShortVersionString: "1.5.3"
-        CFBundleVersion: "14"
+        CFBundleShortVersionString: "1.6.0"
+        CFBundleVersion: "15"
         NSBluetoothAlwaysUsageDescription: Needed to connect to your Huawei watch over Bluetooth.
+        NSHealthUpdateUsageDescription: Writes the steps, heart rate, blood oxygen, sleep and workouts your watch measured to Apple Health. Nothing is sent anywhere else.
+        NSHealthShareUsageDescription: The app only writes to Apple Health and does not read your health data.
+        NSLocalNetworkUsageDescription: Only when you turn on local network sync, to send an encrypted export to your computer on the same Wi-Fi.
+        # Background app refresh (BackgroundSync): syncs an already connected watch, e.g. overnight sleep
+        BGTaskSchedulerPermittedIdentifiers: [$(PRODUCT_BUNDLE_IDENTIFIER).sync]
         # voip: the watch speaker rings the watch with a CallKit call (refused without it); audio: keeps it playing when locked
-        UIBackgroundModes: [bluetooth-central, audio, voip]
+        # fetch: background app refresh for the health sync (BGAppRefreshTask)
+        UIBackgroundModes: [bluetooth-central, audio, voip, fetch]
         # The app's Documents folder in Finder/iTunes (PC) and the Files app: drop .bin apps and .hwt faces there (#13)
         UIFileSharingEnabled: true
         LSSupportsOpeningDocumentsInPlace: true

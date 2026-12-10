@@ -1,4 +1,5 @@
 import Foundation
+import WatchCore
 
 enum HuaweiSessionError: Error, CustomStringConvertible {
     case timeout(String)
@@ -19,15 +20,17 @@ enum HuaweiSessionError: Error, CustomStringConvertible {
     }
 }
 
-// The app's permanent identity towards the watch and the saved pairing keys
-struct WatchStore {
-    private let defaults = UserDefaults.standard
+// The app's permanent identity towards the watch and the saved pairing keys, all in the Keychain (CredentialStore).
+// (Was `WatchStore`; renamed so it doesn't shadow the companion's WatchStore database.)
+struct PairingIdentityStore {
+    static let deviceIdKey = "deviceId"
 
-    // Same as Gadgetbridge's "androidID": 16 random bytes as upper-case hex
+    // Same as Gadgetbridge's "androidID": 16 random bytes as upper-case hex. Part of the HiChain identity, so it is a
+    // Bluetooth credential: Keychain, this device only. Older builds kept it in UserDefaults; CredentialStore moves it.
     var deviceId: [UInt8] {
-        if let id = defaults.string(forKey: "deviceId") { return Array(id.utf8) }
+        if let id = CredentialStore.shared.string(Self.deviceIdKey) { return Array(id.utf8) }
         let id = HCrypto.random(16).hexCompact
-        defaults.set(id, forKey: "deviceId")
+        CredentialStore.shared.set(id, for: Self.deviceIdKey)
         return Array(id.utf8)
     }
 
@@ -129,7 +132,10 @@ final class HuaweiSession {
     var onHeartBeats: (([HeartRateStream.Beat]) -> Void)?
     private var loggedHeartPacket = false
 
-    private let store = WatchStore()
+    private let store = PairingIdentityStore()
+
+    // Companion sync: incoming packets of a service go here first (return true when consumed). See SessionTransport.
+    var packetHandlers: [UInt8: (HuaweiPacket) -> Bool] = [:]
     private let writeFrame: ([UInt8]) -> Void
     private let maxWriteLength: () -> Int
     private let logSink: (LogKind, () -> String) -> Void
@@ -182,8 +188,14 @@ final class HuaweiSession {
     func receive(_ packet: HuaweiPacket) -> HuaweiPacket {
         var packet = packet
         logDiagnostics(packet)
-        if packet.isEncrypted {
-            if let tlv = packet.tlv, let key = sessionKey, let link,
+        // File blocks (0x2C/0x05) are raw bytes, unless the watch encrypted them: then the body is an encrypted TLV
+        // (Gadgetbridge FileDownloadService2C.BlockResponse checks for 7C 01 01)
+        var encryptedTLV = packet.isEncrypted ? packet.tlv : nil
+        if packet.tlv == nil, packet.body.starts(with: [0x7C, 0x01, 0x01]) {
+            encryptedTLV = try? HuaweiTLV.parse(packet.body)
+        }
+        if encryptedTLV != nil {
+            if let tlv = encryptedTLV, let key = sessionKey, let link,
                let iv = tlv.value(0x7D), let cipher = tlv.value(0x7E) {
                 do {
                     let plain = link.usesGCM
@@ -211,6 +223,10 @@ final class HuaweiSession {
 
     // Requests started by the watch (AsynchronousResponse in Gadgetbridge); most are acknowledged with 0x7F = success
     private func handleUnsolicited(_ packet: HuaweiPacket) {
+        // A companion sync in progress (file download 0x2C/0x0A, data dictionary 0x34) takes its packets first
+        if isPaired, let handler = packetHandlers[packet.serviceId], handler(packet) {
+            return
+        }
         // The watch asks the phone to send it a file (HwCommonFileMgr.handleDeviceRequest in Huawei Health)
         if isPaired, packet.serviceId == FileUpload.serviceId, packet.commandId == 0x01, let tlv = packet.tlv, upload == nil {
             let name = tlv.value(0x01).map { String(decoding: $0, as: UTF8.self) } ?? ""
@@ -353,7 +369,9 @@ final class HuaweiSession {
         }
     }
 
+    // Every outgoing packet passes here: factory reset and firmware-update traffic are refused whatever asked for them
     private func frames(_ serviceId: UInt8, _ commandId: UInt8, _ tlv: HuaweiTLV, encrypted: Bool, sliced: Bool) throws -> [[UInt8]] {
+        try WatchCommandPolicy.check(service: serviceId, command: commandId)
         let body = encrypted ? try encryptRaw(tlv.serialize()) : tlv.serialize()
         if sliced {
             return HuaweiPacket.serializeSliced(serviceId: serviceId, commandId: commandId, body: body, sliceSize: sliceSize)

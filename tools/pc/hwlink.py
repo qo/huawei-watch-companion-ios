@@ -68,10 +68,10 @@ class Session:
             self._receive(item)
 
     def _receive(self, p: Packet) -> None:
-        was_enc = p.encrypted
-        if was_enc and self.session_key and self.link:
-            t = p.tlv
-            iv, cipher = t.get(0x7D), t.get(0x7E)
+        t = p.encrypted_tlv
+        was_enc = t is not None
+        if t is not None and self.session_key and self.link:
+            iv, cipher = t.get(0x7D) or b"", t.get(0x7E) or b""
             try:
                 plain = gcm_open(cipher, self.session_key, iv) if self.link.uses_gcm else cbc_decrypt(cipher, self.session_key, iv)
                 p = Packet(p.service, p.command, plain)
@@ -98,6 +98,9 @@ class Session:
         return TLV().add(0x7C, 1).add(0x7D, iv).add(0x7E, cipher).serialize()
 
     def _frames(self, svc: int, cmd: int, tlv: TLV, encrypted: bool, sliced: bool) -> list[bytes]:
+        # Same rule as WatchCore's WatchCommandPolicy: never a factory reset, never firmware-update (OTA) traffic
+        if (svc, cmd) == (0x01, 0x0D) or svc == 0x09:
+            raise PermissionError(f"refused to send {svc:02X}/{cmd:02X}: factory reset and OTA are never sent")
         body = self._encrypt(tlv.serialize()) if encrypted else tlv.serialize()
         slice_size = min(self.link.slice_size if self.link else 0xF4, self.client.mtu_size - 3)
         if sliced or len(body) + 8 > slice_size:

@@ -3,7 +3,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 struct ContentView: View {
-    @StateObject private var link = WatchLink()
+    // Created at launch by the App (also for background relaunches: Bluetooth restoration, background refresh)
+    @ObservedObject var link: WatchLink
     // Changing the language re-renders the screen; L() reads the same setting
     @AppStorage(AppLanguage.storageKey) private var language = AppLanguage.current.rawValue
     @State private var copied = false
@@ -58,10 +59,13 @@ struct ContentView: View {
             .tag(Tab.install)
 
             page(L("Health", "Sağlık")) {
+                if !link.isPaired {
+                    pairFirstSection
+                }
+                // Stored data is shown also while the watch is away
+                CompanionSections(link: link, companion: link.companion, lan: link.lanSync)
                 if link.isPaired {
                     HealthSections(link: link)
-                } else {
-                    pairFirstSection
                 }
             }
             .refreshable { link.loadHealth() }

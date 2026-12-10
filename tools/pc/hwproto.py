@@ -132,9 +132,20 @@ class Packet:
             return None
 
     @property
-    def encrypted(self) -> bool:
+    def encrypted_tlv(self) -> TLV | None:
+        """The 7C/7D/7E TLV of an encrypted body. File blocks (2C/05) are raw unless they start with 7C 01 01
+        (Gadgetbridge FileDownloadService2C.BlockResponse)."""
         t = self.tlv
-        return bool(t and t.get(0x7C) == b"\x01")
+        if t is None and self.body[:3] == b"\x7c\x01\x01":
+            try:
+                t = TLV.parse(self.body)
+            except ValueError:
+                return None
+        return t if t is not None and t.get(0x7C) == b"\x01" else None
+
+    @property
+    def encrypted(self) -> bool:
+        return self.encrypted_tlv is not None
 
 
 def serialize(service: int, command: int, body: bytes) -> bytes:
