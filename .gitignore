@@ -37,3 +37,7 @@ tools/pc/__pycache__/
 Packages/WatchCore/.build/
 Packages/WatchCore/.swiftpm/
 
+
+# Claude Code agent worktrees
+.claude/
+
