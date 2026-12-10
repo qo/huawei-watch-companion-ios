@@ -58,5 +58,5 @@ original timestamps are kept, and each record has a deterministic sync ID, so re
 | Apple Health writing | ⏳ iOS | Needs the HealthKit entitlement at signing; with a free Apple ID this is unverified (see INSTALL.md). |
 | Local-network export (encrypted) | ⏳ iOS | Off by default; `tools/pc/lan_pull.py`. |
 | Background: Bluetooth reconnection, background refresh, locked-phone sync | ⏳ iOS | See TESTING.md. Open question: after a disconnect from the PC, the watch once stopped advertising until restarted. |
-| Notifications, calls (HuaSideload features) | ⏳ iOS | Unchanged from HuaSideload; not re-tested in this fork. |
+| Notifications, calls | ⏳ iOS | iPhone notifications reach the watch through Apple's ANCS and calls through the iOS Bluetooth connection (HFP); both are system-level, not app code, and need the watch connected in iOS Settings > Bluetooth. App-sent notifications (Huawei protocol) are HuaSideload's, unchanged. Not yet tested after an account-free setup (TESTING.md #11). |
 | No network use | ✅ source audit (CI) · ⏳ iOS runtime | Check on the iPhone with Settings > Privacy & Security > App Privacy Report. |

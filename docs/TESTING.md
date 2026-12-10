@@ -46,6 +46,7 @@ test: app log cleared (Log tab), watch charged above 50 %.
 | 8 | Apple Health permissions, no duplicates | Turn on "Write to Apple Health", allow only some types. Sync twice. Then delete local data in the app and sync again. | Only allowed types are written; step totals in Apple Health don't change between the syncs; no duplicate samples after the re-sync (sync identifiers). |
 | 9 | Battery | 24 h connected with auto sync, normal use. | Settings > Battery: app's share of usage noted (target under 5 % per day, mostly background); watch battery drop per day noted against a day without the app. |
 | 10 | Offline | Airplane mode with Bluetooth on, for a full day of use. | Pairing, sync, Apple Health, export all work. Settings > Privacy & Security > App Privacy Report lists **no network activity** for the app. |
+| 11 | Notifications and calls | After an account-free pairing: iPhone Settings > Bluetooth, connect the watch if listed. Receive a message and a phone call. Also Features > send a test notification. | Record each separately: iPhone notifications on the watch (ANCS, needs the iOS Bluetooth bond), calls ringing on the watch (HFP), app notification from the companion (Huawei protocol). The companion changes none of these paths; the app answers PhoneInfo as Android (HuaSideload behaviour), which may matter for ANCS: note the result. |
 
 ### Results
 
