@@ -2,3 +2,7 @@
 # Add a host only with a reason; the app itself must not send user data to any of them.
 github.com        # links to the upstream Gadgetbridge project and documentation (not contacted by the app)
 codeberg.org      # link to the upstream Gadgetbridge project (not contacted by the app)
+www.gnu.org       # AGPL license link in a source header (not contacted by the app)
+www.topografix.com # GPX 1.1 XML namespace and schema location written into exported .gpx files (identifiers, never fetched)
+www.garmin.com    # Garmin TrackPointExtension XML namespace in exported .gpx files (identifier, never fetched)
+www.w3.org        # XML Schema instance namespace in exported .gpx files (identifier, never fetched)
