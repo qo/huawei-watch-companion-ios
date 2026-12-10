@@ -6,6 +6,13 @@
 
 <p align="center">▶ <a href="https://youtu.be/za6RO3lPc5c">The story behind this project</a> (YouTube, 10 min, in Turkish and English)</p>
 
+> **Companion fork (this branch):** adds a privacy-first health companion for the HUAWEI WATCH GT 7, meant to replace
+> Huawei Health for daily use with no Huawei cloud, no account and no Android phone. It syncs steps, heart rate, SpO2,
+> sleep stages, stress, HRV, workouts with GPS and VO2 max into a local SQLite database, optionally into Apple Health,
+> and exports JSON, CSV, GPX and FIT. Health protocol and parsers ported from Gadgetbridge (`Packages/WatchCore`).
+> What is verified on real hardware and what is not: [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md). Tests:
+> [docs/TESTING.md](docs/TESTING.md). Install: [docs/INSTALL.md](docs/INSTALL.md). Licenses: [NOTICE.md](NOTICE.md).
+
 Huawei Health on iPhone can pair with a Huawei watch, but it cannot install custom watch faces, third-party watch
 apps or music; Huawei only allows that from Android phones. **HuaSideload** is an iOS app that talks
 to Huawei *lite wearable* watches directly over Bluetooth LE: it pairs with the watch, **installs custom

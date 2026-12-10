@@ -57,13 +57,14 @@ reinstall, and check the expiry if the app stops starting.
 
 ## 5. Health data (HealthKit): unverified for free accounts
 
-The app reads heart-rate and other health data through Apple's HealthKit, which needs the HealthKit entitlement
+The app can write the watch's health data to Apple Health (it never reads from it). That needs the HealthKit entitlement
 (`com.apple.developer.healthkit`) in the signed app. Apple's capabilities table lists HealthKit among the features
 available to a free personal team, but developer forum threads report problems (for example, the 7-day expiry and
 bundle-ID ownership). **We have not verified that HealthKit works with a free Apple ID.** After installing, open the
-app's Health screen and check that data loads. If it does not, the free account is the likely cause; you can still use
-the watch features that do not need HealthKit, or use a paid developer account (see BUILDING.md, section 11, for
-developers).
+app's Health tab and turn on "Write to Apple Health". If iOS shows no permission sheet or the write fails, the free
+account is the likely cause. Everything else keeps working without HealthKit: the sync, the local database, the
+JSON/CSV/GPX/FIT exports and the local-network export. A paid developer account is the other way (see BUILDING.md,
+section 11, for developers).
 
 ## 6. Trust and privacy
 
