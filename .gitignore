@@ -25,3 +25,13 @@ node_modules/
 *.xcuserstate
 xcuserdata/
 .DS_Store
+
+# Companion: never commit raw watch captures, harness state or local Python envs (they hold device identifiers/keys)
+tools/pc/captures/
+tools/pc/__pycache__/
+.venv/
+*.jsonl
+.build/
+Packages/WatchCore/.build/
+Packages/WatchCore/.swiftpm/
+
