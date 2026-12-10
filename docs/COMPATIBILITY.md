@@ -57,6 +57,6 @@ original timestamps are kept, and each record has a deterministic sync ID, so re
 | GPX, FIT export | 🧪 unit | FIT checked by an independent decoder (both CRCs). No real workout yet. |
 | Apple Health writing | ⏳ iOS | Needs the HealthKit entitlement at signing; with a free Apple ID this is unverified (see INSTALL.md). |
 | Local-network export (encrypted) | ⏳ iOS | Off by default; `tools/pc/lan_pull.py`. |
-| Background: Bluetooth reconnection, background refresh, locked-phone sync | ⏳ iOS | See TESTING.md. Open question: after a disconnect from the PC, the watch once stopped advertising until restarted. |
+| Background: Bluetooth reconnection, background refresh, locked-phone sync | ⏳ iOS | See TESTING.md. Advertising after a disconnect: once, right after the very first pairing, the watch stopped advertising until restarted; after later disconnects it kept advertising continuously (passive scan from 16 to 31 minutes after the disconnect: seen every minute), so a pending iOS connection can complete. |
 | Notifications, calls | ⏳ iOS | iPhone notifications reach the watch through Apple's ANCS and calls through the iOS Bluetooth connection (HFP); both are system-level, not app code, and need the watch connected in iOS Settings > Bluetooth. App-sent notifications (Huawei protocol) are HuaSideload's, unchanged. Not yet tested after an account-free setup (TESTING.md #11). |
 | No network use | ✅ source audit (CI) · ⏳ iOS runtime | Check on the iPhone with Settings > Privacy & Security > App Privacy Report. |
