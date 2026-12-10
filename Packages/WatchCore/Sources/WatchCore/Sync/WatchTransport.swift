@@ -6,8 +6,9 @@ import Foundation
 public protocol WatchTransport: AnyObject {
     /// Sends a request and returns the decrypted body of the watch's reply with the same service and command.
     func request(service: UInt8, command: UInt8, body: [UInt8], timeout: TimeInterval) async throws -> [UInt8]
-    /// Sends without waiting for a reply (acknowledgements, watch-driven flows like file download).
-    func send(service: UInt8, command: UInt8, body: [UInt8]) async throws
+    /// Sends without waiting for a reply (acknowledgements, watch-driven flows like file download). ncrypt is false only
+    /// where the watch asked for plaintext (file blocks with noEncrypt).
+    func send(service: UInt8, command: UInt8, body: [UInt8], encrypt: Bool) async throws
     /// Routes every incoming packet of `service` that is not the reply to a pending `request` to `handler`
     /// (return true when consumed). Pass nil to stop. At most one handler per service.
     func setPacketHandler(service: UInt8, _ handler: ((IncomingPacket) -> Bool)?)

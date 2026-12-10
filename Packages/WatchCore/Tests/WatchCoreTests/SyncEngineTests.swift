@@ -21,8 +21,16 @@ final class ScriptedTransport: WatchTransport {
         return reply
     }
 
-    func send(service: UInt8, command: UInt8, body: [UInt8]) async throws {
+    /// Packets the "watch" pushes after each send of (service, command), in order of sends
+    var packetsAfterSend: [String: [[IncomingPacket]]] = [:]
+
+    func send(service: UInt8, command: UInt8, body: [UInt8], encrypt: Bool) async throws {
         sent.append((service, command, body))
+        let k = Self.key(service, command)
+        guard var queue = packetsAfterSend[k], !queue.isEmpty else { return }
+        let packets = queue.removeFirst()
+        packetsAfterSend[k] = queue
+        for p in packets { _ = handlers[p.service]?(p) }
     }
 
     func setPacketHandler(service: UInt8, _ handler: ((IncomingPacket) -> Bool)?) {
@@ -124,6 +132,30 @@ final class SyncEngineTests: XCTestCase {
         let b = await SyncEngine(transport: scripted(f), device: device, config: SyncConfig(capabilities: fitnessOnly), cursors: [],
                                  now: now.addingTimeInterval(3600)).run()
         XCTAssertEqual(a.batch.samples.map(\.syncID), b.batch.samples.map(\.syncID))
+    }
+
+    func testRealGT7EmptyFilesAndLateCompleteReplyAreNotErrors() async throws {
+        // Real decrypted 0x2C packets from a GT 7 (6.1.0.125) with no sleep and no stress recorded yet: each init is
+        // answered with size 0 and status 0x23281, and the reply to our "complete" arrives after the next init.
+        func pkt(_ c: UInt8, _ hex: String) -> IncomingPacket { IncomingPacket(service: 0x2C, command: c, body: Bytes.fromHex(hex)!) }
+        let sleepInitReply = pkt(0x01, "010d73657175656e63655f646174610201160404000000000301167f0400023281")
+        let lateComplete = pkt(0x06, "7f04000186a0010116")
+        let rriInitReply = pkt(0x01, "010f7272697371695f646174612e62696e0201100404000000000301107f0400023281")
+
+        let t = ScriptedTransport()
+        t.packetsAfterSend[ScriptedTransport.key(0x2C, 0x01)] = [[sleepInitReply], [lateComplete, rriInitReply]]
+        var caps = WatchCapabilities(commands: [0x20: [0x09]], expandBits: [WatchCapabilities.Bit.dictSleepSync])
+        caps.rriNewSync = true
+        var config = SyncConfig(capabilities: caps)
+        config.streams = [.truSleep, .stress]
+        let out = await SyncEngine(transport: t, device: device, config: config, cursors: []).run()
+
+        XCTAssertEqual(out.failedStreams, [:])
+        XCTAssertEqual(out.completedStreams, [.truSleep, .stress])
+        XCTAssertTrue(out.batch.sleep.isEmpty)
+        XCTAssertTrue(out.batch.samples.isEmpty)
+        XCTAssertTrue(out.batch.warnings.isEmpty, "an empty file is not a malformed file: \(out.batch.warnings)")
+        XCTAssertEqual(t.sent.map { ScriptedTransport.key($0.service, $0.command) }, ["2C/01", "2C/06", "2C/01", "2C/06"])
     }
 
     func testCapabilityBitmapDecoding() {

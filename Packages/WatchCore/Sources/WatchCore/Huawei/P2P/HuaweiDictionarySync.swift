@@ -84,14 +84,17 @@ public struct HuaweiDictionarySync: Sendable {
     public mutating func receive(_ command: HuaweiP2PCommand, nowMillis: Int64) -> Step {
         guard !finished, command.source == Self.servicePackage else { return Step() }
 
-        if command.kind == HuaweiP2PKind.ping {
-            if let pending = pendingPing, pending == command.sequence {
-                pendingPing = nil
-                guard command.code & 0xFF == Self.pingAvailableCode else {
-                    return finish(complete: false, reason: "service not available (reply code \(command.code))")
-                }
-                return startSync(nowMillis: nowMillis)
+        // The reply to our ping is matched by sequence whatever its kind, as Gadgetbridge's HuaweiBaseP2PService
+        // matches waitPackets. A real GT 7 (6.1.0.125) answers with kind 3 (ack) and code 0xCA.
+        if let pending = pendingPing, pending == command.sequence, command.kind != HuaweiP2PKind.data {
+            pendingPing = nil
+            guard command.code & 0xFF == Self.pingAvailableCode else {
+                return finish(complete: false, reason: "service not available (reply code \(command.code))")
             }
+            return startSync(nowMillis: nowMillis)
+        }
+
+        if command.kind == HuaweiP2PKind.ping {
             // The watch's own ping is answered and nothing else happens
             return Step(commands: [ack(for: command)])
         }

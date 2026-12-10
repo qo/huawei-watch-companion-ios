@@ -7,6 +7,7 @@ can be developed offline; never commit those files.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 import json
 import os
 import time
@@ -44,7 +45,7 @@ class Session:
         self.link: LinkInfo | None = None
         self.session_key: bytes | None = None
         self.unsolicited: asyncio.Queue[Packet] = asyncio.Queue()
-        self.on_unsolicited = None  # optional callback(Packet) -> bool (True = handled)
+        self.on_unsolicited: Callable[[Packet], bool] | None = None  # True = handled
         CAPTURE_DIR.mkdir(exist_ok=True)
         self.capture = open(CAPTURE_DIR / f"{time.strftime('%Y%m%d-%H%M%S')}-{capture_name}.jsonl", "a", encoding="utf-8")
         self.quiet = False

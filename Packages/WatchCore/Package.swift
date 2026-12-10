@@ -18,6 +18,8 @@ let package = Package(
         .target(name: "WatchCore", path: "Sources/WatchCore"),
         .systemLibrary(name: "CSQLite", path: "Sources/CSQLite"),
         .target(name: "WatchStore", dependencies: ["WatchCore", "CSQLite"], path: "Sources/WatchStore"),
+        // PC test runner: the same engine against a real watch, BLE handled by tools/pc/bridge.py (not shipped)
+        .executableTarget(name: "watchsync", dependencies: ["WatchCore", "WatchStore"], path: "Sources/watchsync"),
         .testTarget(name: "WatchCoreTests", dependencies: ["WatchCore"], path: "Tests/WatchCoreTests",
                     resources: [.copy("Fixtures")]),
         .testTarget(name: "WatchStoreTests", dependencies: ["WatchStore"], path: "Tests/WatchStoreTests"),

@@ -243,7 +243,7 @@ public final class SyncEngine {
         var complete = false
         while !finished {
             for command in step.commands {
-                try await transport.send(service: 0x34, command: 0x01, body: command.requestBody().serialize())
+                try await transport.send(service: 0x34, command: 0x01, body: command.requestBody().serialize(), encrypt: true)
             }
             for event in step.events {
                 switch event {
@@ -286,14 +286,19 @@ public final class SyncEngine {
         while true {
             switch step {
             case .send(let requests):
-                for r in requests { try await transport.send(service: r.service, command: r.command, body: r.body) }
+                for r in requests { try await transport.send(service: r.service, command: r.command, body: r.body, encrypt: r.encrypt) }
             case .completed(let file, let requests):
-                for r in requests { try await transport.send(service: r.service, command: r.command, body: r.body) }
-                return file
+                for r in requests { try await transport.send(service: r.service, command: r.command, body: r.body, encrypt: r.encrypt) }
+                // A GT 7 with nothing in the window answers the init with size 0 and status 0x23281: no file
+                return file.data.isEmpty ? nil : file
             case .nothingToDownload:
                 return nil
             }
-            let packet = try await queue.next(timeout: config.filePacketTimeout, label: "file \(request.fileName)")
+            var packet = try await queue.next(timeout: config.filePacketTimeout, label: "file \(request.fileName)")
+            // The watch's reply to an earlier "complete" (0x06) can arrive late; it belongs to no download in flight
+            while packet.command == NewSyncFileCommand.complete {
+                packet = try await queue.next(timeout: config.filePacketTimeout, label: "file \(request.fileName)")
+            }
             step = try machine.receive(packet)
         }
     }

@@ -94,8 +94,29 @@ final class DictionarySyncTests: XCTestCase {
                          data: payload)
     }
 
+    /// The real GT 7 answers our ping with kind 3 (ack), see testRealGT7PingReplyStartsTheSync
     private func pingReply(seq: UInt16, code: Int) -> HuaweiP2PCommand {
-        HuaweiP2PCommand(kind: HuaweiP2PKind.ping, sequence: seq, source: service, destination: pingPackage, code: code)
+        HuaweiP2PCommand(kind: HuaweiP2PKind.ack, sequence: seq, source: service, destination: pingPackage, code: code)
+    }
+
+    func testRealGT7PingReplyStartsTheSync() throws {
+        // Decrypted 34/01 body from a HUAWEI WATCH GT 7, firmware 6.1.0.125 (tools/pc/bridge.py, 2026-12-10)
+        let body = Bytes.fromHex("01010302020001031868772e77617463682e6865616c74682e66696c6573796e630411636f6d2e6875617765692e6865616c74680801ca")!
+        let reply = try HuaweiP2PCommand(parsing: body)
+        XCTAssertEqual(reply.kind, HuaweiP2PKind.ack)
+        XCTAssertEqual(reply.code, 0xCA)
+        var sync = HuaweiDictionarySync(device: device, classes: [500044])
+        _ = sync.begin()
+        let step = sync.receive(reply, nowMillis: 1)
+        XCTAssertEqual(step.commands.count, 1, "0xCA ping reply must start the first class request")
+        XCTAssertEqual(step.commands.first?.kind, HuaweiP2PKind.data)
+    }
+
+    func testPingReplyWithKindPingIsAlsoAccepted() {
+        var sync = HuaweiDictionarySync(device: device, classes: [500044])
+        _ = sync.begin()
+        let reply = HuaweiP2PCommand(kind: HuaweiP2PKind.ping, sequence: 1, source: service, destination: pingPackage, code: 0xCA)
+        XCTAssertEqual(sync.receive(reply, nowMillis: 1).commands.first?.kind, HuaweiP2PKind.data)
     }
 
     func testFullExchangeHrvThenEmptyPagesThenComplete() throws {
