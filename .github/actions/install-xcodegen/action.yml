@@ -1,0 +1,25 @@
+# Installs one pinned XcodeGen release, checked against its SHA-256, and puts it on PATH.
+# Bump the version and the hash together (shasum -a 256 of the downloaded xcodegen.zip).
+name: Install XcodeGen (pinned)
+description: Download the pinned XcodeGen release, verify its SHA-256, add it to PATH.
+runs:
+  using: composite
+  steps:
+    - name: Download and verify XcodeGen
+      shell: bash
+      env:
+        XCODEGEN_VERSION: "2.49.0"
+        XCODEGEN_SHA256: "ae5598b33a19ad1e23e775d6648f97375c3529c970905f489358a21055b65e53"
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/xcodegen"
+        rm -rf "$dir" && mkdir -p "$dir"
+        curl -fsSL --retry 3 -o "$dir/xcodegen.zip" \
+          "https://github.com/yonaskolb/XcodeGen/releases/download/${XCODEGEN_VERSION}/xcodegen.zip"
+        echo "${XCODEGEN_SHA256}  $dir/xcodegen.zip" | shasum -a 256 -c -
+        unzip -q "$dir/xcodegen.zip" -d "$dir"
+        echo "$dir/xcodegen/bin" >> "$GITHUB_PATH"
+
+    - name: Show XcodeGen version
+      shell: bash
+      run: "$RUNNER_TEMP/xcodegen/xcodegen/bin/xcodegen --version"

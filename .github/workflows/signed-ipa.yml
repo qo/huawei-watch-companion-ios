@@ -1,0 +1,126 @@
+# OPTIONAL, for developers with a PAID Apple Developer Program membership ($99/year).
+# Free Apple ID users do not need this: sign the unsigned IPA on Windows (Sideloadly or AltStore, docs/INSTALL.md).
+#
+# Imports a distribution or development .p12 and a provisioning profile from repository secrets into a temporary
+# keychain, builds, signs, and uploads a signed IPA as an artifact. Nothing secret is printed.
+# Setup: docs/BUILDING.md, "Optional: signed IPA on a paid account". Required secrets (environment: apple-signing):
+#   APPLE_P12_BASE64        base64 of the .p12 (certificate + private key)
+#   APPLE_P12_PASSWORD      password of the .p12
+#   APPLE_PROFILE_BASE64    base64 of the .mobileprovision for the bundle ID below
+#   APPLE_SIGNING_IDENTITY  certificate common name, e.g. "Apple Development: Name (TEAMID)"
+# and the inputs bundle_id / (repository variable) matching the profile's App ID.
+name: Signed IPA (optional, paid account)
+
+on:
+  workflow_dispatch:
+    inputs:
+      bundle_id:
+        description: "Bundle ID that the provisioning profile is issued for"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signed-ipa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    name: Build and sign
+    runs-on: macos-26
+    timeout-minutes: 60
+    environment: apple-signing
+    env:
+      XCODE_VERSION: "26.6"
+      BUNDLE_ID: ${{ inputs.bundle_id }}
+      P12_BASE64: ${{ secrets.APPLE_P12_BASE64 }}
+      P12_PASSWORD: ${{ secrets.APPLE_P12_PASSWORD }}
+      PROFILE_BASE64: ${{ secrets.APPLE_PROFILE_BASE64 }}
+      SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+    steps:
+      - name: Refuse to run without secrets
+        run: |
+          for v in P12_BASE64 P12_PASSWORD PROFILE_BASE64 SIGNING_IDENTITY; do
+            if [ -z "${!v:-}" ]; then echo "::error::secret for $v is not set in the apple-signing environment"; exit 1; fi
+          done
+          # Mask derived values too, in case they are echoed by a tool
+          echo "::add-mask::$P12_PASSWORD"
+          echo "::add-mask::$SIGNING_IDENTITY"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode
+        uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+
+      - name: Install XcodeGen (pinned)
+        uses: ./.github/actions/install-xcodegen
+
+      - name: Build (unsigned, Release, iphoneos)
+        run: tools/ci/build-unsigned.sh "$BUNDLE_ID"
+
+      - name: Import certificate and profile into a temporary keychain
+        run: |
+          set -euo pipefail
+          KC="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS="$(openssl rand -hex 24)"
+          echo "::add-mask::$KC_PASS"
+          echo "KC_PATH=$KC" >> "$GITHUB_ENV"
+          echo "KC_PASS=$KC_PASS" >> "$GITHUB_ENV"
+          printf '%s' "$P12_BASE64" | base64 -D > "$RUNNER_TEMP/cert.p12"
+          printf '%s' "$PROFILE_BASE64" | base64 -D > "$RUNNER_TEMP/profile.mobileprovision"
+          security create-keychain -p "$KC_PASS" "$KC"
+          security set-keychain-settings -lut 3600 "$KC"
+          security unlock-keychain -p "$KC_PASS" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign -A >/dev/null
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KC" >/dev/null
+          security list-keychains -d user -s "$KC"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          UUID="$(security cms -D -i "$RUNNER_TEMP/profile.mobileprovision" | plutil -extract UUID raw -o -)"
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$HOME/Library/MobileDevice/Provisioning Profiles/$UUID.mobileprovision"
+          echo "Imported certificate and profile $UUID"
+
+      - name: Sign the app
+        run: |
+          set -euo pipefail
+          APP="build/Release-iphoneos/HuaSideload.app"
+          ENT="$(find HuaSideload -maxdepth 1 -name '*.entitlements' | sort | head -n 1)"
+          [ -n "$ENT" ] || { echo "::error::no HuaSideload/*.entitlements file"; exit 1; }
+          cp "$RUNNER_TEMP/profile.mobileprovision" "$APP/embedded.mobileprovision"
+          # Sign nested code first (frameworks, plug-ins), then the app with its entitlements
+          find "$APP" -mindepth 2 \( -name '*.framework' -o -name '*.dylib' -o -name '*.appex' \) -print0 | while IFS= read -r -d '' nested; do
+            codesign --force --sign "$SIGNING_IDENTITY" --keychain "$KC_PATH" --timestamp "$nested"
+          done
+          codesign --force --sign "$SIGNING_IDENTITY" --keychain "$KC_PATH" --timestamp \
+            --entitlements "$ENT" --generate-entitlement-der "$APP"
+          codesign --verify --strict --verbose=2 "$APP"
+          codesign -d --entitlements - "$APP" 2>/dev/null | plutil -p - > build/signed-entitlements.txt || true
+          if grep -q healthkit build/signed-entitlements.txt; then echo "HealthKit entitlement present in the signed app"; fi
+
+      - name: Package signed IPA
+        run: |
+          set -euo pipefail
+          APP="build/Release-iphoneos/HuaSideload.app"
+          rm -rf build/signed && mkdir -p build/signed/Payload
+          cp -R "$APP" build/signed/Payload/
+          (cd build/signed && zip -X -r -q HuaSideload-signed.ipa Payload)
+          (cd build/signed && shasum -a 256 HuaSideload-signed.ipa > HuaSideload-signed.ipa.sha256)
+
+      - name: Remove the temporary keychain
+        if: always()
+        run: |
+          [ -n "${KC_PATH:-}" ] && security delete-keychain "$KC_PATH" || true
+          rm -f "$HOME/Library/MobileDevice/Provisioning Profiles/"*.mobileprovision 2>/dev/null || true
+
+      - name: Upload signed IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: companion-signed-ipa
+          path: build/signed/
+          if-no-files-found: error
+          retention-days: 7

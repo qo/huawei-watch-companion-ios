@@ -1,0 +1,4 @@
+# Hosts that may appear as https:// literals in app sources (checked by tools/ci/audit.sh telemetry).
+# Add a host only with a reason; the app itself must not send user data to any of them.
+github.com        # links to the upstream Gadgetbridge project and documentation (not contacted by the app)
+codeberg.org      # link to the upstream Gadgetbridge project (not contacted by the app)
