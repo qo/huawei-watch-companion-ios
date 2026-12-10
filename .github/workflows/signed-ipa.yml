@@ -28,7 +28,7 @@ concurrency:
 jobs:
   sign:
     name: Build and sign
-    runs-on: macos-26
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26-intel' }}
     timeout-minutes: 60
     environment: apple-signing
     env:

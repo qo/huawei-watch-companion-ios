@@ -30,8 +30,8 @@ env:
 jobs:
   build:
     name: Build unsigned IPA
-    # macos-26 is the arm64 image; macos-26-intel is the fallback if its pool has no runners (see ci.yml)
-    runs-on: macos-26
+    # macos-26-intel by default (the arm64 pool left jobs unassigned); repository variable MACOS_RUNNER overrides it
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

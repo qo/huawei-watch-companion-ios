@@ -43,7 +43,9 @@ jobs:
     name: WatchCore + app parsing tests (macOS)
     # macos-26 is the arm64 image (macos-latest). If its pool has no runners, switch to macos-26-intel.
     # The upstream repo used macos-15-intel for that reason, back when the arm64 pool was starved.
-    runs-on: macos-26
+    # The arm64 pool (macos-26) left jobs unassigned ("not acquired by Runner ... after multiple attempts", 2026-12-10).
+    # Default to the x64 image; set the repository variable MACOS_RUNNER (e.g. macos-26) to switch back.
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26-intel' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +66,7 @@ jobs:
 
   ipa:
     name: Unsigned IPA (reproducible)
-    runs-on: macos-26
+    runs-on: ${{ vars.MACOS_RUNNER || 'macos-26-intel' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
