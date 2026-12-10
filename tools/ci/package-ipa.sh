@@ -33,6 +33,8 @@ export SOURCE_DATE_EPOCH TZ=UTC LC_ALL=C
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/Payload" "$OUT"
+# Absolute from here on: the zip below runs inside "$WORK", where a relative output path would not resolve
+OUT="$(cd "$OUT" && pwd)"
 cp -RX "$APP" "$WORK/Payload/"
 APP_NAME="$(basename "$APP")"
 STAGED="$WORK/Payload/$APP_NAME"
@@ -61,7 +63,7 @@ PY
 (cd "$WORK" && find Payload -mindepth 1 | LC_ALL=C sort > "$WORK/entries.txt")
 IPA="$OUT/$NAME.ipa"
 rm -f "$IPA"
-(cd "$WORK" && zip -X -D -q -9 "$(cd "$OUT" && pwd)/$NAME.ipa" -@ < "$WORK/entries.txt")
+(cd "$WORK" && zip -X -D -q -9 "$IPA" -@ < "$WORK/entries.txt")
 
 (cd "$OUT" && shasum -a 256 "$NAME.ipa" > "$NAME.ipa.sha256")
 
